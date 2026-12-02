@@ -1,0 +1,7 @@
+aruco_workspace_mask:
+  ros__parameters:
+    input_topic: "/camera/side_camera/color/image_raw"
+    output_topic: "/workspace_mask/side_camera/color/image_raw"
+    marker_ids: [0, 1, 2, 3]
+    dictionary_name: "DICT_4X4_50"
+    jpeg_quality: 90

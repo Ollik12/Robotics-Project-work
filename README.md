@@ -155,6 +155,32 @@ ros2 launch franka_fm_cameras cameras.launch.py
 
 If the cameras are connected to the robot PC, you can instead add `load_cameras:=true` to the command in step 1 and skip terminal B. Launch the cameras only once.
 
+### 2b. Calibrate and start the side-camera workspace mask
+
+With the cameras running, calibrate the marker IDs from a host Pixi
+`jazzy-lerobot` shell as described in the
+[calibration guide](./crisp/README.md#side-camera-workspace-mask). The tool
+updates the workspace-mask node parameters as well as the real-camera config.
+
+Then, in a separate Docker terminal on the camera PC, install dependencies
+and build the package so the updated marker parameters are copied into the
+ROS install tree:
+
+```bash
+cd /ros2_ws
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install --packages-up-to franka_fm_workspace_mask
+source install/setup.bash
+ros2 launch franka_fm_workspace_mask workspace_mask.launch.py
+```
+
+All four markers must be in view together at node startup. Before recording,
+inspect `/workspace_mask/side_camera/color/image_raw` in `rqt_image_view` and
+verify that the entire workspace is retained and outside pixels are black.
+
+Docker and Pixi both use `ROS_DOMAIN_ID=100`; keep the same Cyclone DDS interface
+configuration on the camera/mask PC and recording PC.
+
 ### 3. Start the gamepad teleop stream — terminal C
 
 In a new host terminal on the recording PC, starting from the repository root:
@@ -188,13 +214,14 @@ Once the Pixi shell is active:
 ```bash
 cd src/record
 python3 record_teleop.py \
+  --env-config franka_fm_real_aruco \
   --tasks 'Pick the green cube and place it on the blue surface' \
   --fps 15 \
   --num-episodes 2 \
   --repo-id green_cube_session_01
 ```
 
-This example records two saved episodes at 15 FPS with the supplied task description. Choose a new `--repo-id` for each new dataset. The script uses the `franka_fm_real` environment configuration, which expects both wrist and side cameras. Uploading to Hugging Face is disabled by default.
+This example records two saved episodes at 15 FPS with the supplied task description. Choose a new `--repo-id` for each new dataset. The `franka_fm_real_aruco` environment reads the original wrist feed and the masked side feed. Uploading to Hugging Face is disabled by default.
 
 Wait for `Recording manager is ready.` and the episode/task prompt before starting an episode. If initialization fails or times out, check terminals A–C for errors and run `ros2 topic list` from another host Pixi shell to check that robot, gripper, camera, and teleop topics are visible.
 

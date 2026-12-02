@@ -92,6 +92,12 @@ def main():
         default=0.0,
         help="Noise to add to the home configuration when homing the robots to randomize the position a bit.",
     )
+    parser.add_argument(
+        "--env-config",
+        type=str,
+        default="franka_fm_real",
+        help="CRISP environment configuration to record from.",
+    )
 
     args = parser.parse_args()
 
@@ -107,7 +113,7 @@ def main():
     # 'franka_fm_sim' is config for sim with camera
     # 'franka_fm_no_cameras' is config for real hw without cameras
     # 'franka_fm_real is config' for real hw with two cameras
-    env_config = env_config = make_env_config("franka_fm_real", control_frequency=30.0)
+    env_config = make_env_config(args.env_config, control_frequency=30.0)
 
     try:
 

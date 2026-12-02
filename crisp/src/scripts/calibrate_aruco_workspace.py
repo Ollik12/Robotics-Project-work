@@ -17,13 +17,14 @@ from sensor_msgs.msg import CompressedImage
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_SRC_DIR = SCRIPT_DIR.parent
-CRISP_PY_DIR = SCRIPT_DIR.parents[1] / "crisp_py"
-sys.path.insert(0, str(CRISP_PY_DIR))
+MASK_PACKAGE_DIR = SCRIPT_DIR.parents[2] / "src" / "franka_fm_workspace_mask"
+sys.path.insert(0, str(MASK_PACKAGE_DIR))
 
-from crisp_py.camera.aruco_workspace import make_aruco_detector  # noqa: E402
+from franka_fm_workspace_mask.aruco_detector import make_aruco_detector  # noqa: E402
 
 
 DEFAULT_CONFIG = REPO_SRC_DIR / "config" / "envs" / "franka_fm_real.yaml"
+DEFAULT_MASK_CONFIG = MASK_PACKAGE_DIR / "config" / "workspace_mask.yaml"
 DEFAULT_TOPIC = "/camera/side_camera/color/image_raw/compressed"
 WINDOW_NAME = "Side-camera ArUco calibration"
 
@@ -171,7 +172,9 @@ class WorkspaceCalibrator(Node):
         print(f'workspace_aruco_dictionary: "{dictionary}"')
         if write_config:
             update_config(config_path, ids, dictionary)
+            update_mask_config(DEFAULT_MASK_CONFIG, ids, dictionary)
             print(f"Updated {config_path}")
+            print(f"Updated {DEFAULT_MASK_CONFIG}")
         return True
 
 
@@ -253,6 +256,39 @@ def update_config(config_path: Path, marker_ids: list[int], dictionary: str) -> 
         raise ValueError(f"Failed to verify updated ArUco settings in {config_path}")
 
 
+def update_mask_config(
+    config_path: Path, marker_ids: list[int], dictionary: str
+) -> None:
+    """Keep the ROS mask node's defaults aligned with the recording config."""
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    node_config = (
+        config.get("aruco_workspace_mask") if isinstance(config, dict) else None
+    )
+    parameters = (
+        node_config.get("ros__parameters") if isinstance(node_config, dict) else None
+    )
+    if not isinstance(parameters, dict):
+        raise ValueError(
+            f"Missing aruco_workspace_mask ROS parameters in {config_path}"
+        )
+
+    parameters["marker_ids"] = marker_ids
+    parameters["dictionary_name"] = dictionary
+    config_path.write_text(
+        yaml.safe_dump(config, sort_keys=False),
+        encoding="utf-8",
+    )
+    updated = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    updated_parameters = updated["aruco_workspace_mask"]["ros__parameters"]
+    if (
+        updated_parameters.get("marker_ids") != marker_ids
+        or updated_parameters.get("dictionary_name") != dictionary
+    ):
+        raise ValueError(
+            f"Failed to verify updated mask-node settings in {config_path}"
+        )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Show side-camera ArUco IDs and optionally write their workspace order."
@@ -265,7 +301,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--write-config",
         action="store_true",
-        help="Write the selected IDs and dictionary to the side_camera YAML entry.",
+        help=(
+            "Write marker settings to the franka_fm_real_aruco environment config "
+            "and the ROS node parameter file."
+        ),
     )
     return parser
 

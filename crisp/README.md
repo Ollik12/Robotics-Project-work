@@ -46,6 +46,7 @@ From `crisp/`, copy the supplied recording patch and environment configurations:
 cp patches/record_functions.py crisp_gym/crisp_gym/record/record_functions.py
 cp patches/lerobot_features.py crisp_gym/crisp_gym/util/lerobot_features.py
 cp src/config/envs/franka_fm_real.yaml crisp_gym/crisp_gym/config/envs/
+cp src/config/envs/franka_fm_real_aruco.yaml crisp_gym/crisp_gym/config/envs/
 cp src/config/envs/franka_fm_sim.yaml crisp_gym/crisp_gym/config/envs/
 cp src/config/envs/franka_fm_no_cameras.yaml crisp_gym/crisp_gym/config/envs/
 ```
@@ -54,41 +55,41 @@ The patch fixes streamed teleoperation's gripper access. These commands replace 
 
 | Environment | Intended use |
 |---|---|
-| `franka_fm_real` | Real robot with wrist and side cameras; selected by `src/record/record_teleop.py` |
+| `franka_fm_real` | Real robot with wrist and side cameras; can also apply the inline CRISP mask when configured |
+| `franka_fm_real_aruco` | Real robot with side camera sourced from the ArUco mask node |
 | `franka_fm_sim` | Simulation with cameras |
 | `franka_fm_no_cameras` | Real robot without cameras |
 
 ### Side-camera workspace mask
 
-The `franka_fm_real` environment masks its side-camera images to the polygon
-formed by four ArUco marker centers. Configure `workspace_aruco_ids` in
-`src/config/envs/franka_fm_real.yaml` with the four printed IDs, in order around
-the field boundary, and set `workspace_aruco_dictionary` to the dictionary
-used to generate those markers. The defaults are IDs `0, 1, 2, 3` from
-`DICT_4X4_50`; replace them if the physical markers differ.
+The standalone ROS package
+[`franka_fm_workspace_mask`](../src/franka_fm_workspace_mask/README.md) subscribes
+to the side RealSense feed and publishes a separately masked feed. It needs all
+four tags visible together once; after calibration it keeps that polygon even
+when a tag is covered. Until calibration completes it publishes black frames.
+The wrist feed is unchanged.
 
-Keep the side camera fixed and make all four markers visible when the camera
-node starts. The side camera is not ready until that initial calibration
-succeeds, and uncalibrated frames are black. Afterward the calibrated polygon
-is retained if a marker is covered during an episode, so occlusion does not
-change the workspace boundary. Pixels outside the polygon are set to black.
-The wrist camera is not processed. Re-copy the real environment config to the
-local `crisp_gym` checkout after changing the IDs.
-
-To identify and save the marker IDs, first start the side camera as described
-in the recording workflow, then run this from a Pixi `jazzy-lerobot` shell in
-`crisp/`:
+To detect the printed IDs and save them to both the real environment config
+and ROS node parameters, start the cameras, activate the Pixi
+`jazzy-lerobot` environment, and run from `crisp/`:
 
 ```bash
 python src/scripts/calibrate_aruco_workspace.py --write-config
 ```
 
-The preview labels each detected tag. Click a tag and press `1` through `4` to
-assign positions clockwise around the workspace, starting at any corner. Press
-`s` to save the four unique IDs to `src/config/envs/franka_fm_real.yaml`; press
-`r` to clear the assignments or `q` to quit. Without `--write-config`, the
-script prints the YAML values without changing the file. After saving, copy the
-updated real config into the local `crisp_gym` checkout as described above.
+Click a tag in the preview and press `1` through `4` to assign positions
+clockwise around the field boundary, starting at any corner. Press `s` to write
+the four unique IDs; `r` resets and `q` quits. Review
+`src/config/envs/franka_fm_real.yaml` and
+`../src/franka_fm_workspace_mask/config/workspace_mask.yaml` after saving.
+
+After calibration, rebuild `franka_fm_workspace_mask` in Docker so the updated
+marker parameters are installed. Launch the mask node after the RealSense
+cameras, and inspect `/workspace_mask/side_camera/color/image_raw` with
+`rqt_image_view` before recording. Use the `franka_fm_real_aruco` environment
+with `record_teleop.py --env-config franka_fm_real_aruco`; its side-camera
+feature reads the node's compressed output while its wrist-camera feature
+continues reading the original camera.
 
 ## 5. Build the teleoperation workspace
 
