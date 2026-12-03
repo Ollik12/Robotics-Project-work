@@ -2,8 +2,8 @@ crisp_teleop:
   ros__parameters:
 
     # Control
-    update_rate: 30.0
-    trans_speed: 0.05
+    update_rate: 15.0
+    trans_speed: 0.1
     rot_speed: 0.1
     deadzone: 0.1
     mode: "stream"  # "stream" or "robot"
