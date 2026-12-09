@@ -174,7 +174,7 @@ source install/setup.bash
 ros2 launch franka_fm_workspace_mask workspace_mask.launch.py
 ```
 
-All four markers must be in view together at node startup. Before recording,
+All configured markers must be in view together at node startup. Before recording,
 inspect `/workspace_mask/side_camera/color/image_raw` in `rqt_image_view` and
 verify that the entire workspace is retained and outside pixels are black.
 

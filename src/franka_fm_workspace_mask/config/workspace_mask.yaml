@@ -4,4 +4,9 @@ aruco_workspace_mask:
     output_topic: "/workspace_mask/side_camera/color/image_raw"
     marker_ids: [0, 1, 2, 3]
     dictionary_name: "DICT_4X4_50"
+    mode: "mask"
+    output_size: 224
+    # One normalized (x, y) destination per marker, in marker_ids order.
+    # Defaults map four ordered corner tags to the four output-image corners.
+    anchor_points: [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
     jpeg_quality: 90

@@ -33,8 +33,18 @@ class ArucoWorkspaceMaskNode(Node):
         marker_ids = list(self.declare_parameter("marker_ids", [0, 1, 2, 3]).value)
         dictionary_name = self.declare_parameter("dictionary_name", "DICT_4X4_50").value
         jpeg_quality = self.declare_parameter("jpeg_quality", 90).value
+        mode = self.declare_parameter("mode", "mask").value
+        output_size = self.declare_parameter("output_size", 224).value
+        anchor_points = list(
+            self.declare_parameter(
+                "anchor_points",
+                [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+            ).value
+        )
 
-        self._validate_marker_ids(marker_ids)
+        if mode not in ("mask", "warp"):
+            raise ValueError("mode must be either 'mask' or 'warp'.")
+        self._validate_marker_ids(marker_ids, mode)
         if (
             not isinstance(input_topic, str)
             or not input_topic
@@ -49,14 +59,27 @@ class ArucoWorkspaceMaskNode(Node):
                 "input_topic and output_topic must differ to prevent feedback."
             )
         if (
+            isinstance(output_size, bool)
+            or not isinstance(output_size, int)
+            or output_size <= 0
+        ):
+            raise ValueError("output_size must be a positive integer.")
+        if (
             isinstance(jpeg_quality, bool)
             or not isinstance(jpeg_quality, int)
             or not 1 <= jpeg_quality <= 100
         ):
             raise ValueError("jpeg_quality must be an integer from 1 through 100.")
+        if mode == "warp":
+            self._validate_anchor_points(anchor_points, len(marker_ids))
+
+        self._mode = mode
+        self._output_size = output_size
         self._marker_ids = tuple(marker_ids)
+        self._anchor_points = np.asarray(anchor_points, dtype=np.float32).reshape(-1, 2)
         self._jpeg_quality = int(jpeg_quality)
         self._polygon: np.ndarray | None = None
+        self._homography: np.ndarray | None = None
         self._bridge = CvBridge()
         self._invalid_polygon_reported = False
         self._detector: Callable[[np.ndarray], MarkerCenters] = make_aruco_detector(
@@ -77,14 +100,16 @@ class ArucoWorkspaceMaskNode(Node):
         )
         self.get_logger().info(
             f"Masking {input_topic} to {output_topic} using marker IDs "
-            f"{list(self._marker_ids)} ({dictionary_name}); waiting for all four tags."
+            f"{list(self._marker_ids)} ({dictionary_name}), mode={self._mode}; "
+            "waiting for all configured tags."
         )
 
     @staticmethod
-    def _validate_marker_ids(marker_ids: list[int]) -> None:
+    def _validate_marker_ids(marker_ids: list[int], mode: str) -> None:
         if (
-            len(marker_ids) != 4
-            or len(set(marker_ids)) != 4
+            len(marker_ids) < 4
+            or (mode == "mask" and len(marker_ids) != 4)
+            or len(set(marker_ids)) != len(marker_ids)
             or any(
                 isinstance(marker_id, bool)
                 or not isinstance(marker_id, int)
@@ -93,7 +118,25 @@ class ArucoWorkspaceMaskNode(Node):
             )
         ):
             raise ValueError(
-                "marker_ids must contain four unique non-negative integers."
+                "marker_ids must contain at least four unique non-negative integers; "
+                "mask mode requires exactly four."
+            )
+
+    @staticmethod
+    def _validate_anchor_points(anchor_points: list[float], marker_count: int) -> None:
+        if len(anchor_points) != marker_count * 2:
+            raise ValueError(
+                "warp mode requires one normalized (x, y) anchor point for every marker ID."
+            )
+        if any(
+            isinstance(coordinate, bool)
+            or not isinstance(coordinate, (int, float))
+            or not np.isfinite(coordinate)
+            or not 0.0 <= coordinate <= 1.0
+            for coordinate in anchor_points
+        ):
+            raise ValueError(
+                "anchor_points coordinates must be finite normalized values from 0 to 1."
             )
 
     def _image_callback(self, message: Image) -> None:
@@ -103,14 +146,26 @@ class ArucoWorkspaceMaskNode(Node):
             self.get_logger().error(f"Could not convert camera image: {error}")
             return
 
-        if self._polygon is None:
+        needs_calibration = (
+            self._polygon is None if self._mode == "mask" else self._homography is None
+        )
+        if needs_calibration:
             self._calibrate(image)
-        if self._polygon is None:
-            masked = np.zeros_like(image)
-        else:
+        if self._mode == "warp" and self._homography is not None:
+            masked = cv2.warpPerspective(
+                image,
+                self._homography,
+                (self._output_size, self._output_size),
+                flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=(0, 0, 0),
+            )
+        elif self._mode == "mask" and self._polygon is not None:
             mask = np.zeros(image.shape[:2], dtype=np.uint8)
             cv2.fillPoly(mask, [self._polygon], 255)
             masked = cv2.bitwise_and(image, image, mask=mask)
+        else:
+            masked = np.zeros_like(image)
 
         output = self._bridge.cv2_to_imgmsg(masked, encoding="rgb8")
         output.header = message.header
@@ -122,10 +177,14 @@ class ArucoWorkspaceMaskNode(Node):
         if not all(marker_id in centers for marker_id in self._marker_ids):
             return
 
-        polygon = np.asarray(
-            [centers[marker_id] for marker_id in self._marker_ids],
-            dtype=np.float32,
+        source_points = np.asarray(
+            [centers[marker_id] for marker_id in self._marker_ids], dtype=np.float32
         )
+        if self._mode == "warp":
+            self._calibrate_warp(source_points)
+            return
+
+        polygon = source_points
         if not np.all(np.isfinite(polygon)) or not self._is_convex(polygon):
             if not self._invalid_polygon_reported:
                 self.get_logger().error(
@@ -138,6 +197,34 @@ class ArucoWorkspaceMaskNode(Node):
         self._polygon = np.rint(polygon).astype(np.int32)
         self.get_logger().info(
             f"Workspace mask calibrated from marker IDs {list(self._marker_ids)}."
+        )
+
+    def _calibrate_warp(self, source_points: np.ndarray) -> None:
+        destination_points = self._anchor_points * (self._output_size - 1)
+        homography, inliers = cv2.findHomography(
+            source_points,
+            destination_points,
+            method=cv2.RANSAC,
+            ransacReprojThreshold=3.0,
+        )
+        if (
+            homography is None
+            or inliers is None
+            or int(inliers.sum()) < 4
+            or not np.all(np.isfinite(homography))
+        ):
+            if not self._invalid_polygon_reported:
+                self.get_logger().error(
+                    "Could not estimate a valid workspace homography from the configured "
+                    "ArUco anchors and anchor_points. Check their ordering and coordinates."
+                )
+                self._invalid_polygon_reported = True
+            return
+
+        self._homography = homography
+        self.get_logger().info(
+            f"Workspace warp calibrated from {len(self._marker_ids)} ArUco anchors; "
+            f"publishing {self._output_size}x{self._output_size} images."
         )
 
     @staticmethod

@@ -47,6 +47,7 @@ cp patches/record_functions.py crisp_gym/crisp_gym/record/record_functions.py
 cp patches/lerobot_features.py crisp_gym/crisp_gym/util/lerobot_features.py
 cp src/config/envs/franka_fm_real.yaml crisp_gym/crisp_gym/config/envs/
 cp src/config/envs/franka_fm_real_aruco.yaml crisp_gym/crisp_gym/config/envs/
+cp src/config/envs/franka_fm_real_aruco_warp.yaml crisp_gym/crisp_gym/config/envs/
 cp src/config/envs/franka_fm_sim.yaml crisp_gym/crisp_gym/config/envs/
 cp src/config/envs/franka_fm_no_cameras.yaml crisp_gym/crisp_gym/config/envs/
 ```
@@ -57,6 +58,7 @@ The patch fixes streamed teleoperation's gripper access. These commands replace 
 |---|---|
 | `franka_fm_real` | Real robot with wrist and side cameras; can also apply the inline CRISP mask when configured |
 | `franka_fm_real_aruco` | Real robot with side camera sourced from the ArUco mask node |
+| `franka_fm_real_aruco_warp` | Real robot with side camera rectified to a 224×224 square |
 | `franka_fm_sim` | Simulation with cameras |
 | `franka_fm_no_cameras` | Real robot without cameras |
 
@@ -90,6 +92,29 @@ cameras, and inspect `/workspace_mask/side_camera/color/image_raw` with
 with `record_teleop.py --env-config franka_fm_real_aruco`; its side-camera
 feature reads the node's compressed output while its wrist-camera feature
 continues reading the original camera.
+
+### Square warped workspace feed
+
+The same ROS node can instead project the workspace onto a square 224×224
+image using OpenCV's perspective transform. Start it with:
+
+```bash
+ros2 launch franka_fm_workspace_mask workspace_mask.launch.py \
+  mode:=warp \
+  output_topic:=/workspace_warp/side_camera/color/image_raw \
+  output_size:=224
+```
+
+By default, the four configured marker IDs map to the four output corners.
+For five or more anchors, set `marker_ids` in
+`src/franka_fm_workspace_mask/config/workspace_mask.yaml` to the anchor IDs in
+order, and set `anchor_points` to one flat list of normalized `x, y` pairs in
+the same order. Coordinates range from `0.0` to `1.0`; for example, a point at
+the output center is `(0.5, 0.5)`. Each physical anchor needs its corresponding
+position on the desired square plane. The warp uses all detected
+correspondences with RANSAC and is calibrated once per node start. Inspect the
+224×224 output and tune the destination points before recording with
+`--env-config franka_fm_real_aruco_warp`.
 
 ## 5. Build the teleoperation workspace
 

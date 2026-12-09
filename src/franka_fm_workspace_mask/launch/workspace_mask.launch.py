@@ -27,9 +27,14 @@ def generate_launch_description():
                 description="Base topic for masked raw and compressed image outputs.",
             ),
             DeclareLaunchArgument(
-                "marker_ids",
-                default_value="[0, 1, 2, 3]",
-                description="Four marker IDs, clockwise around the workspace polygon.",
+                "mode",
+                default_value="mask",
+                description="Output mode: mask or warp to a square image.",
+            ),
+            DeclareLaunchArgument(
+                "output_size",
+                default_value="224",
+                description="Square output edge length in warp mode.",
             ),
             Node(
                 package="franka_fm_workspace_mask",
@@ -41,9 +46,10 @@ def generate_launch_description():
                     {
                         "input_topic": LaunchConfiguration("input_topic"),
                         "output_topic": LaunchConfiguration("output_topic"),
-                        "marker_ids": ParameterValue(
-                            LaunchConfiguration("marker_ids"),
-                            value_type=list,
+                        "mode": LaunchConfiguration("mode"),
+                        "output_size": ParameterValue(
+                            LaunchConfiguration("output_size"),
+                            value_type=int,
                         ),
                     },
                 ],
